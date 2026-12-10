@@ -47,6 +47,7 @@
       <p class="form-error" id="auth-error"></p>
       <p class="form-info" id="auth-info"></p>
       <button class="btn primary block" type="submit" id="auth-submit">Entrar</button>
+      <button class="btn block hidden" type="button" id="auth-resend">Reenviar email de confirmación</button>
       <div class="auth-links">
         <button class="link" type="button" data-auth-mode="signup" id="auth-toggle">¿No tienes cuenta? Regístrate</button>
         <button class="link" type="button" data-auth-mode="reset" id="auth-forgot">¿Olvidaste la contraseña?</button>
@@ -113,6 +114,24 @@
         <span class="spacer"></span>
         <button type="button" class="btn" data-close>Cancelar</button>
         <button type="submit" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirmación genérica (sustituye al confirm() del navegador) -->
+  <dialog id="confirm-modal" class="modal modal-sm">
+    <form method="dialog">
+      <div class="confirm-head">
+        <span class="confirm-icon" id="confirm-icon"></span>
+        <h3 id="confirm-title"></h3>
+      </div>
+      <p class="confirm-message" id="confirm-message"></p>
+      <label class="field hidden" id="confirm-field"><span id="confirm-label"></span><input id="confirm-input"></label>
+      <div class="modal-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close id="confirm-cancel">Cancelar</button>
+        <button type="submit" class="btn" value="alt" id="confirm-alt"></button>
+        <button type="submit" class="btn primary" value="ok" id="confirm-ok">Aceptar</button>
       </div>
     </form>
   </dialog>

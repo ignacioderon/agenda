@@ -396,8 +396,9 @@ let pickedColor = PALETTE[0];
 
 function openEventModal({ id, date, time, type, subjectId } = {}) {
   if (!state.subjects.length) {
-    alert('Primero crea una asignatura.');
-    openSubjectModal();
+    alertDialog({ title: 'Primero crea una asignatura', icon: '📖',
+      message: 'Los eventos (clases, actividades y tests) van siempre asociados a una asignatura.',
+      okText: 'Crear asignatura' }).then(r => { if (r.choice === 'ok') openSubjectModal(); });
     return;
   }
   const ev = id ? state.events.find(e => e.id === id) : null;
@@ -484,14 +485,26 @@ eventForm.addEventListener('submit', e => {
   persist(() => remote.saveEvents(changed));
 });
 
-$('#event-delete').addEventListener('click', () => {
+$('#event-delete').addEventListener('click', async () => {
   const ev = state.events.find(x => x.id === editingEventId);
-  if (!ev || !confirm(`¿Eliminar "${ev.title}"?`)) return;
+  if (!ev) return;
   const siblings = ev.seriesId ? state.events.filter(x => x.seriesId === ev.seriesId && x.date > ev.date) : [];
-  let remove = new Set([ev.id]);
-  if (siblings.length && confirm(`Este evento se repite. ¿Eliminar también los ${siblings.length} siguientes de la serie?`)) {
-    siblings.forEach(x => remove.add(x.id));
-  }
+  const when = `${fmt(parseYmd(ev.date), { weekday: 'long', day: 'numeric', month: 'long' })}, ${ev.start}–${ev.end}`;
+  const { choice } = siblings.length
+    ? await askDialog({
+        title: 'Eliminar evento repetido', icon: '🗑', danger: true,
+        message: `"${ev.title}" (${when}) forma parte de una serie semanal. ¿Qué quieres eliminar?`,
+        altText: 'Solo este',
+        okText: `Este y los ${siblings.length} siguientes`,
+      })
+    : await askDialog({
+        title: '¿Eliminar evento?', icon: '🗑', danger: true,
+        message: `Se eliminará "${ev.title}" (${when}).`,
+        okText: 'Eliminar',
+      });
+  if (!choice) return;
+  const remove = new Set([ev.id]);
+  if (choice === 'ok') siblings.forEach(x => remove.add(x.id));
   state.events = state.events.filter(x => !remove.has(x.id));
   eventModal.close();
   persist(() => remote.deleteEvents([...remove]));
@@ -532,6 +545,64 @@ subjectForm.addEventListener('submit', e => {
   persist(() => remote.saveSubjects([subj]));
 });
 
+/* ---------- Diálogos con el estilo de la app (sustituyen a alert/confirm/prompt) ---------- */
+
+let dialogQueue = Promise.resolve();   // si se piden dos diálogos a la vez, se muestran uno detrás de otro
+
+/**
+ * Muestra el diálogo y devuelve { choice, value }:
+ *   choice = 'ok' (botón principal), 'alt' (botón secundario) o '' (Cancelar, Esc o clic fuera)
+ *   value  = texto escrito, si se pidió un campo (`input`)
+ */
+function askDialog(opts) {
+  const run = dialogQueue.then(() => showAskDialog(opts));
+  dialogQueue = run.catch(() => {});
+  return run;
+}
+
+function showAskDialog({ title, message = '', okText = 'Aceptar', cancelText = 'Cancelar', altText = '',
+                         danger = false, icon = '', input = null }) {
+  const dlg = $('#confirm-modal');
+  const ok = $('#confirm-ok'), alt = $('#confirm-alt'), cancel = $('#confirm-cancel');
+  const field = $('#confirm-field'), inp = $('#confirm-input');
+
+  $('#confirm-title').textContent = title;
+  $('#confirm-message').textContent = message;
+  $('#confirm-message').classList.toggle('hidden', !message);
+  $('#confirm-icon').textContent = icon;
+  $('#confirm-icon').classList.toggle('hidden', !icon);
+  $('#confirm-icon').classList.toggle('danger', danger);
+  cancel.textContent = cancelText || '';
+  cancel.classList.toggle('hidden', !cancelText);
+  alt.textContent = altText;
+  alt.classList.toggle('hidden', !altText);
+  ok.textContent = okText;
+  ok.className = 'btn ' + (danger ? 'danger-solid' : 'primary');
+
+  field.classList.toggle('hidden', !input);
+  inp.value = '';
+  inp.required = !!input;
+  if (input) {
+    $('#confirm-label').textContent = input.label || '';
+    inp.type = input.type || 'text';
+    inp.minLength = input.minLength || 0;
+    inp.autocomplete = input.autocomplete || 'off';
+    inp.placeholder = input.placeholder || '';
+  }
+
+  dlg.returnValue = '';
+  dlg.showModal();
+  (input ? inp : ok).focus();
+  return new Promise(resolve => dlg.addEventListener('close',
+    () => resolve({ choice: dlg.returnValue, value: inp.value }), { once: true }));
+}
+
+/** Pregunta sí/no. Devuelve true solo si se pulsa el botón principal. */
+const confirmDialog = async opts => (await askDialog(opts)).choice === 'ok';
+
+/** Aviso con un solo botón. */
+const alertDialog = opts => askDialog({ okText: 'Entendido', cancelText: '', ...opts });
+
 // Cerrar modales con "Cancelar" o haciendo clic en el fondo
 document.querySelectorAll('dialog').forEach(dlg => {
   dlg.addEventListener('click', e => {
@@ -562,10 +633,16 @@ const actions = {
   'open-subject': d => { ui.subjectId = d.id; ui.view = 'subjects'; renderAll(); },
   'back-subjects': () => { ui.subjectId = null; renderSubjects(); },
   'toggle-past': (d, el) => { ui.showPast = el.checked; renderSubjects(); },
-  'delete-subject': d => {
+  'delete-subject': async d => {
     const s = subjectOf(d.id);
     const n = state.events.filter(e => e.subjectId === d.id).length;
-    if (!confirm(`¿Eliminar "${s.name}" y sus ${n} eventos? Esta acción no se puede deshacer.`)) return;
+    const ok = await confirmDialog({
+      title: `¿Eliminar "${s.name}"?`, icon: '🗑', danger: true,
+      message: n ? `También se eliminarán sus ${n} eventos (clases, actividades y tests). Esta acción no se puede deshacer.`
+                 : 'Esta acción no se puede deshacer.',
+      okText: 'Eliminar asignatura',
+    });
+    if (!ok) return;
     state.subjects = state.subjects.filter(x => x.id !== d.id);
     state.events = state.events.filter(e => e.subjectId !== d.id);
     ui.subjectId = null;
@@ -580,19 +657,31 @@ const actions = {
   'migrate': async () => {
     const local = remapIds(loadLocal());
     if (!local.subjects.length) return;
-    if (!confirm(`Se subirán a tu cuenta ${local.subjects.length} asignaturas y ${local.events.length} eventos guardados en este navegador. ¿Continuar?`)) return;
+    const go = await confirmDialog({
+      title: 'Subir datos de este navegador', icon: '☁',
+      message: `Se añadirán a tu cuenta ${local.subjects.length} asignaturas y ${local.events.length} eventos guardados en este navegador.`,
+      okText: 'Subir datos',
+    });
+    if (!go) return;
     state.subjects.push(...local.subjects);
     state.events.push(...local.events);
     const ok = await persist(async () => { await remote.saveSubjects(local.subjects); await remote.saveEvents(local.events); });
     if (ok) {
       localStorage.setItem(STORAGE_KEY + ':migrated', '1');
       updateAccountUI();
-      alert('Datos subidos correctamente. La copia local se conserva en este navegador por si acaso.');
+      alertDialog({ title: 'Datos subidos', icon: '✓',
+        message: 'Tus datos ya están en la nube. La copia local se conserva en este navegador por si acaso.' });
     }
   },
   'logout': async () => {
-    if (!confirm('¿Cerrar sesión?')) return;
-    await sb.auth.signOut();
+    const ok = await confirmDialog({
+      title: '¿Cerrar sesión?',
+      message: `Vas a salir de la cuenta ${user?.email || ''}. Tus datos siguen guardados en la nube y podrás volver a entrar cuando quieras.`,
+      okText: 'Cerrar sesión',
+      icon: '↩',
+      danger: true,
+    });
+    if (ok) await sb.auth.signOut();
   },
   'export': () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
@@ -629,11 +718,17 @@ $('#import-file').addEventListener('change', async e => {
   try {
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data.subjects) || !Array.isArray(data.events)) throw new Error('formato');
-    if (!confirm(`Se importarán ${data.subjects.length} asignaturas y ${data.events.length} eventos, reemplazando los datos actuales. ¿Continuar?`)) return;
+    const ok = await confirmDialog({
+      title: '¿Importar copia?', icon: '⬆', danger: true,
+      message: `Se importarán ${data.subjects.length} asignaturas y ${data.events.length} eventos. Los datos actuales se reemplazarán por los de la copia.`,
+      okText: 'Reemplazar datos',
+    });
+    if (!ok) return;
     state = remapIds(data);
     persist(() => remote.replaceAll(state));
   } catch {
-    alert('El archivo no es una copia válida de la agenda.');
+    alertDialog({ title: 'Archivo no válido', icon: '⚠', danger: true,
+      message: 'El archivo no es una copia válida de la agenda. Usa un archivo creado con "Exportar copia".' });
   }
 });
 
@@ -689,7 +784,8 @@ async function persist(remoteOp) {
   } catch (err) {
     console.error(err);
     setSync('error');
-    alert(`No se pudo guardar en la nube: ${err.message || err}\nSe recargarán los datos del servidor.`);
+    await alertDialog({ title: 'No se pudo guardar', icon: '⚠', danger: true,
+      message: `No se pudo guardar el cambio en la nube (${err.message || err}). Se recargarán los datos del servidor.` });
     await refresh();
     return false;
   }
@@ -959,10 +1055,17 @@ async function init() {
     // No se debe llamar a Supabase dentro de este callback: se difiere con setTimeout
     if (event === 'SIGNED_OUT') setTimeout(endSession);
     if (event === 'PASSWORD_RECOVERY') setTimeout(async () => {
-      const pw = prompt('Escribe tu nueva contraseña (mínimo 6 caracteres):');
-      if (!pw) return;
+      const { choice, value: pw } = await askDialog({
+        title: 'Nueva contraseña', icon: '🔑',
+        message: 'Escribe la contraseña nueva para tu cuenta.',
+        input: { label: 'Contraseña (mínimo 6 caracteres)', type: 'password', minLength: 6, autocomplete: 'new-password' },
+        okText: 'Guardar contraseña',
+      });
+      if (choice !== 'ok' || !pw) return;
       const { error } = await sb.auth.updateUser({ password: pw });
-      alert(error ? 'No se pudo cambiar: ' + authErrorText(error) : 'Contraseña actualizada.');
+      alertDialog(error
+        ? { title: 'No se pudo cambiar', icon: '⚠', danger: true, message: authErrorText(error) }
+        : { title: 'Contraseña actualizada', icon: '✓', message: 'Ya puedes usar tu nueva contraseña.' });
     });
   });
 
