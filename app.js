@@ -13,7 +13,7 @@ const TYPES = {
 const PALETTE = ['#4f46e5', '#0891b2', '#059669', '#d97706', '#dc2626', '#db2777', '#7c3aed', '#2563eb', '#65a30d', '#ea580c'];
 const DAYS_SHORT = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const HOUR_PX = 48;
-const CAL_VIEWS = [['day', 'Día'], ['workweek', 'Semana laboral'], ['week', 'Semana'], ['month', 'Mes']];
+const CAL_VIEWS = [['day', 'Día'], ['week', 'Semana'], ['month', 'Mes']];
 
 /* ---------- Estado ---------- */
 const CFG = window.AGENDA_CONFIG || {};
@@ -23,7 +23,8 @@ let user = null;    // usuario con sesión iniciada
 let state = { subjects: [], events: [] };
 const ui = {
   view: localStorage.getItem(STORAGE_KEY + ':view') || 'dashboard',
-  calView: localStorage.getItem(STORAGE_KEY + ':calView') || 'week',
+  // si había guardada una vista que ya no existe (p. ej. 'workweek'), se usa la semanal
+  calView: CAL_VIEWS.some(([k]) => k === localStorage.getItem(STORAGE_KEY + ':calView')) ? localStorage.getItem(STORAGE_KEY + ':calView') : 'week',
   calDate: today(),
   hidden: new Set(),
   subjectId: null,
@@ -171,7 +172,7 @@ function visibleDays() {
   const d = ui.calDate;
   if (ui.calView === 'day') return [d];
   const ws = startOfWeek(d);
-  return Array.from({ length: ui.calView === 'workweek' ? 5 : 7 }, (_, i) => addDays(ws, i));
+  return Array.from({ length: 7 }, (_, i) => addDays(ws, i));
 }
 
 function calTitle() {
@@ -799,6 +800,24 @@ const showLoading = (on, text = 'Cargando tu agenda…') => {
 
 /* ---------- Pantalla de acceso ---------- */
 const authForm = $('#auth-form');
+// Dirección a la que vuelven los enlaces de los emails: la página en la que está abierta la app
+const authRedirect = () => location.origin + location.pathname.replace(/index\.html$/, '');
+
+/* Mostrar u ocultar el botón para reenviar el email de confirmación */
+const showResend = on => $('#auth-resend').classList.toggle('hidden', !on);
+
+/* Lee el error que Supabase añade a la URL cuando un enlace de email falla
+   (p. ej. #error=access_denied&error_code=otp_expired&error_description=...) */
+function takeUrlAuthError() {
+  const params = new URLSearchParams(location.hash.slice(1) + '&' + location.search.slice(1));
+  const code = params.get('error_code') || params.get('error');
+  if (!code) return null;
+  const desc = params.get('error_description') || '';
+  history.replaceState(null, '', location.pathname);   // limpia la URL
+  if (/otp_expired|expired|invalid/i.test(code + desc))
+    return 'El enlace del email ha caducado o ya se había usado. Prueba a iniciar sesión; si te dice que el email no está confirmado, pide un enlace nuevo.';
+  return 'No se pudo completar el enlace del email: ' + (desc || code);
+}
 let authMode = 'login';   // login | signup | reset
 
 function setAuthMode(mode) {
@@ -817,11 +836,21 @@ function setAuthMode(mode) {
   authForm.elements.password.autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
   $('#auth-error').textContent = '';
   $('#auth-info').textContent = '';
+  showResend(false);
 }
 
-authForm.addEventListener('click', e => {
+authForm.addEventListener('click', async e => {
   const b = e.target.closest('[data-auth-mode]');
   if (b) setAuthMode(b.dataset.authMode);
+  if (e.target.closest('#auth-resend')) {
+    const email = authForm.elements.email.value.trim();
+    const err = $('#auth-error'), info = $('#auth-info');
+    err.textContent = ''; info.textContent = '';
+    if (!email) { err.textContent = 'Escribe tu email para reenviarte el enlace.'; authForm.elements.email.focus(); return; }
+    const { error } = await sb.auth.resend({ type: 'signup', email, options: { emailRedirectTo: authRedirect() } });
+    if (error) err.textContent = authErrorText(error);
+    else info.textContent = 'Te hemos enviado un enlace nuevo. Ábrelo desde este mismo dispositivo si puedes.';
+  }
 });
 
 function authErrorText(err) {
@@ -841,20 +870,25 @@ authForm.addEventListener('submit', async e => {
   const err = $('#auth-error'), info = $('#auth-info'), btn = $('#auth-submit');
   err.textContent = ''; info.textContent = '';
   if (authMode !== 'reset' && password.length < 6) { err.textContent = 'La contraseña debe tener al menos 6 caracteres.'; return; }
-  const redirectTo = location.origin + location.pathname;
+  const redirectTo = authRedirect();
 
   btn.disabled = true;
   try {
     if (authMode === 'login') {
       const { data, error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) throw error;
+      if (error) { showResend(/email not confirmed/i.test(error.message)); throw error; }
       authForm.reset();
       await startSession(data.user);
     } else if (authMode === 'signup') {
       const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirectTo } });
       if (error) throw error;
       if (data.session) { authForm.reset(); await startSession(data.user); }
-      else info.textContent = 'Cuenta creada. Te hemos enviado un email: abre el enlace para confirmarla y después inicia sesión.';
+      else {
+        setAuthMode('login');
+        authForm.elements.email.value = email;
+        $('#auth-info').textContent = 'Cuenta creada. Abre el enlace del email que te hemos enviado para confirmarla y después inicia sesión aquí.';
+        showResend(true);
+      }
     } else {
       const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo });
       if (error) throw error;
@@ -909,6 +943,7 @@ async function init() {
     return;
   }
 
+  const urlError = takeUrlAuthError();   // antes de crear el cliente, que también lee la URL
   showLoading(true, 'Conectando…');
   try {
     const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
@@ -935,7 +970,11 @@ async function init() {
   showLoading(false);
   renderAll();
   if (session) await startSession(session.user);
-  else { setAuthMode('login'); $('#auth-screen').classList.remove('hidden'); }
+  else {
+    setAuthMode('login');
+    if (urlError) { $('#auth-error').textContent = urlError; showResend(true); }
+    $('#auth-screen').classList.remove('hidden');
+  }
 
   // Al volver a la pestaña (p. ej. en el móvil), trae los últimos cambios
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
