@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agenda de Estudios</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-logo">📚</span><span>Agenda de Estudios</span></div>
+      <nav class="nav">
+        <button class="nav-item" data-action="nav" data-view="dashboard"><span>🏠</span>Inicio</button>
+        <button class="nav-item" data-action="nav" data-view="calendar"><span>📅</span>Calendario</button>
+        <button class="nav-item" data-action="nav" data-view="subjects"><span>📖</span>Asignaturas</button>
+      </nav>
+      <button class="btn primary block" data-action="new-event">+ Nuevo evento</button>
+      <div class="sidebar-footer">
+        <div id="mode-local" class="mode-note hidden">💾 Modo local: los datos solo se guardan en este navegador.</div>
+        <div id="account" class="account hidden">
+          <span id="sync-status" class="sync-status"></span>
+          <span id="account-email" class="account-email"></span>
+          <button class="link" data-action="logout">↩ Cerrar sesión</button>
+        </div>
+        <button class="link hidden" id="migrate-btn" data-action="migrate">☁ Subir datos de este navegador</button>
+        <button class="link" data-action="export">⬇ Exportar copia</button>
+        <button class="link" data-action="import">⬆ Importar copia</button>
+        <input type="file" id="import-file" accept="application/json" hidden>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section id="view-dashboard" class="view"></section>
+      <section id="view-calendar" class="view"></section>
+      <section id="view-subjects" class="view"></section>
+    </main>
+  </div>
+
+  <!-- Pantalla de acceso (solo con Supabase configurado) -->
+  <div id="auth-screen" class="overlay hidden">
+    <form id="auth-form" class="card auth-card">
+      <div class="brand"><span class="brand-logo">📚</span><span>Agenda de Estudios</span></div>
+      <p class="subtitle" id="auth-subtitle">Inicia sesión para acceder a tu agenda desde cualquier dispositivo.</p>
+      <label class="field">Email<input type="email" name="email" required autocomplete="email"></label>
+      <label class="field" id="auth-password-field">Contraseña<input type="password" name="password" minlength="6" autocomplete="current-password"></label>
+      <p class="form-error" id="auth-error"></p>
+      <p class="form-info" id="auth-info"></p>
+      <button class="btn primary block" type="submit" id="auth-submit">Entrar</button>
+      <div class="auth-links">
+        <button class="link" type="button" data-auth-mode="signup" id="auth-toggle">¿No tienes cuenta? Regístrate</button>
+        <button class="link" type="button" data-auth-mode="reset" id="auth-forgot">¿Olvidaste la contraseña?</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Cargando -->
+  <div id="loading" class="overlay hidden"><div class="spinner"></div><p id="loading-text">Cargando tu agenda…</p></div>
+
+  <!-- Modal de evento -->
+  <dialog id="event-modal" class="modal">
+    <form id="event-form" method="dialog">
+      <h3 id="event-modal-title">Nuevo evento</h3>
+      <div class="type-picker" role="radiogroup">
+        <label><input type="radio" name="type" value="clase" checked><span>🎓 Clase</span></label>
+        <label><input type="radio" name="type" value="actividad"><span>📝 Actividad</span></label>
+        <label><input type="radio" name="type" value="test"><span>🧪 Test</span></label>
+      </div>
+      <label class="field">Asignatura
+        <select name="subjectId" required></select>
+      </label>
+      <label class="field" data-only="test">Tema
+        <input name="topic" placeholder="Ej. Tema 3 – Derivadas">
+      </label>
+      <label class="field">Título
+        <input name="title" placeholder="Se rellena automáticamente si lo dejas vacío">
+      </label>
+      <div class="row3">
+        <label class="field">Fecha<input type="date" name="date" required></label>
+        <label class="field">Inicio<input type="time" name="start" required></label>
+        <label class="field">Fin<input type="time" name="end" required></label>
+      </div>
+      <label class="field" data-only-new>Repetir cada semana hasta (opcional)
+        <input type="date" name="repeatUntil">
+      </label>
+      <label class="field">Notas
+        <textarea name="notes" rows="3" placeholder="Aula, materiales, enlaces…"></textarea>
+      </label>
+      <label class="check" data-only="actividad test"><input type="checkbox" name="done"> Completado</label>
+      <p class="form-error" id="event-error"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn danger ghost" id="event-delete">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal de asignatura -->
+  <dialog id="subject-modal" class="modal">
+    <form id="subject-form" method="dialog">
+      <h3 id="subject-modal-title">Nueva asignatura</h3>
+      <label class="field">Nombre<input name="name" required placeholder="Ej. Matemáticas II"></label>
+      <div class="row2">
+        <label class="field">Profesor/a<input name="teacher" placeholder="Opcional"></label>
+        <label class="field">Aula<input name="room" placeholder="Opcional"></label>
+      </div>
+      <div class="field">Color
+        <div class="swatches" id="swatches"></div>
+      </div>
+      <div class="modal-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
